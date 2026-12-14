@@ -18,6 +18,8 @@ curl -x http://localhost:8080 https://example.com
 
 Вызывайте блокирующий `Start(token, endpoint)` в фоне. После `Stop()` он возвращает `nil`, при обрыве связи — ошибку. Автопереподключения нет.
 
+Android SDK можно собрать через `make android` или скачать готовый `agent.aar` из [Releases](https://github.com/zuZuz/go-reverse-tunnel/releases).
+
 ## Android в продакшене
 
 - **Смена сети** может оборвать сессию. Решение: ретрай с растущей задержкой и случайным разбросом.

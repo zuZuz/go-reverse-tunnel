@@ -1,0 +1,80 @@
+name: Android SDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (vX.Y.Z)
+        type: string
+        required: true
+        default: v1.0.0
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency: android-sdk-${{ inputs.version }}
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            echo "::error::Expected a version like v1.0.0"
+            exit 1
+          fi
+          for resource in tags releases; do
+            versions=$(gh api --paginate "repos/$GITHUB_REPOSITORY/$resource?per_page=100" --jq '.[] | .tag_name // .name')
+            if grep -Fxq "$VERSION" <<< "$versions"; then
+              echo "::error::$VERSION already exists in $resource"
+              exit 1
+            fi
+          done
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check Go code
+        run: |
+          go vet ./...
+          make build
+          make race
+
+      - name: Build Android SDK
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile
+          gomobile init
+          # gomobile init installs gobind@latest. Use the version from go.mod.
+          go install golang.org/x/mobile/cmd/gobind
+          make android
+
+      - name: Verify AAR
+        run: |
+          aar="$RUNNER_TEMP/aar"
+          unzip -q agent.aar -d "$aar"
+          test -s "$aar/AndroidManifest.xml"
+          javap -classpath "$aar/classes.jar" sdk.Agent
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            test -s "$aar/jni/$abi/libgojni.so"
+          done
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION" agent.aar --draft --target "$GITHUB_SHA" \
+            --title "Android Agent SDK $VERSION" --notes-file - <<'EOF'
+          Android SDK for the reverse TCP proxy agent, built with Go and gomobile.
+
+          Supported ABIs: armeabi-v7a, arm64-v8a, x86, x86_64.
+          EOF
